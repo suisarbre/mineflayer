@@ -248,6 +248,26 @@ for (const supportedVersion of mineflayer.testedVersions) {
         })
       })
     })
+
+    it('distinguishes wake, magic critical and swing animations across versions', async () => {
+      const [client] = await once(server, 'playerJoin')
+      await bot.test.pluginsLoaded
+      const seen = []
+      for (const name of ['entitySwingArm', 'entityWake', 'entityMagicCriticalEffect', 'entityCriticalEffect']) {
+        bot.on(name, (entity) => seen.push([name, entity.id]))
+      }
+      client.write('animation', { entityId: 8, animation: 2 })
+      await once(bot._client, 'animation')
+      if (version['>=']('26.3')) {
+        client.write('animation', { entityId: 8, animation: 1 })
+        client.write('swing_animation', { entityId: 8, hand: 0, animationType: 0, duration: 6 })
+        await once(bot._client, 'swing_animation')
+        assert.deepStrictEqual(seen, [['entityMagicCriticalEffect', 8], ['entityCriticalEffect', 8], ['entitySwingArm', 8]])
+      } else {
+        assert.deepStrictEqual(seen, [['entityWake', 8]])
+      }
+    })
+
     it('blockAt', (done) => {
       const pos = vec3(1, 65, 1)
       const goldId = bot.registry.blocksByName.gold_block.id
@@ -1560,6 +1580,63 @@ for (const supportedVersion of mineflayer.testedVersions) {
             ]
           })
         })
+      })
+
+      it('wakes once when the wake animation is followed by a standing pose', async function () {
+        if (!registry.supportFeature('mcDataHasEntityMetadata')) this.skip()
+
+        const [client] = await once(server, 'playerJoin')
+        await bot.test.pluginsLoaded
+        client.write('login', bot.test.generateLoginPacket())
+        await once(bot, 'login')
+
+        const entityId = bot.entity.id
+        const key = registry.entitiesByName.player.metadataKeys.indexOf('pose')
+        const pose = value => client.write('entity_metadata', { entityId, metadata: [{ key, type: 'pose', value }] })
+        const wakes = []
+        const entityWakes = []
+        bot.on('wake', () => wakes.push(bot.isSleeping))
+        bot.on('entityWake', entity => entityWakes.push(entity.id))
+
+        pose(2)
+        await once(bot, 'sleep')
+        assert.ok(bot.isSleeping)
+        client.write('animation', { entityId, animation: version['>=']('26.3') ? 0 : 2 })
+        await once(bot._client, 'animation')
+        assert.strictEqual(bot.isSleeping, false)
+        pose(0)
+        await once(bot, 'entityUpdate')
+        assert.deepStrictEqual(wakes, [false])
+        assert.deepStrictEqual(entityWakes, [entityId])
+      })
+
+      it('emits one wake for a villager returning to a standing pose without an animation', async function () {
+        if (!registry.supportFeature('mcDataHasEntityMetadata')) this.skip()
+        const [client] = await once(server, 'playerJoin')
+        await bot.test.pluginsLoaded
+        const villager = registry.entitiesByName.villager
+        const entityId = 8
+        client.write('spawn_entity', {
+          entityId,
+          type: villager.id,
+          objectUUID: '00112233-4455-6677-8899-aabbccddeeff',
+          x: 1,
+          y: 64,
+          z: 1,
+          yaw: 0,
+          pitch: 0,
+          headPitch: 0,
+          objectData: 0,
+          velocity: { x: 0, y: 0, z: 0 }
+        })
+        const key = villager.metadataKeys.indexOf('pose')
+        const wakes = []
+        bot.on('entityWake', entity => wakes.push(entity.id))
+        for (const value of [2, 0, 0]) {
+          client.write('entity_metadata', { entityId, metadata: [{ key, type: 'pose', value }] })
+          await once(bot, 'entityUpdate')
+        }
+        assert.deepStrictEqual(wakes, [entityId])
       })
 
       it('only updates oxygen level from bot metadata', function (done) {

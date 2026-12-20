@@ -70,7 +70,18 @@ jobs:
       # minecraft-protocol / prismarine-chunk / prismarine-physics from the 26.3 branches (entityDelta, 26.3 chunk mapping,
       # 26.3 liquid gravity). The published protodef 1.19 handles the 26.3 encodings, so the debug build override is gone.
       - run: npm install --no-save github:suisarbre/node-minecraft-protocol#port-26.3 github:suisarbre/prismarine-chunk#port-26.3 github:suisarbre/prismarine-physics#port-26.3
-      - run: cd node_modules && cd minecraft-data && mv minecraft-data minecraft-data-old && git clone -b port-26.3 https://github.com/suisarbre/minecraft-data --depth 1 && node bin/generate_data.js
+      - name: Keep named entity actions for older versions in the 26.3 data
+        working-directory: node_modules/minecraft-data
+        run: |
+          # The 26.3 branch (#1345) predates the action mappings in minecraft-data #1295.
+          port=312f3cada17a7d9e2e1a1834fe26f17296163096
+          actions=886d159e4dc349d6b9204df2d17e1ea29e7b546e
+          mv minecraft-data minecraft-data-old
+          git init -q minecraft-data
+          git -C minecraft-data fetch --no-tags --depth=2 https://github.com/PrismarineJS/minecraft-data.git "$port" "$actions"
+          git -C minecraft-data checkout --detach "$port"
+          git -C minecraft-data cherry-pick --no-commit "$actions"
+          node bin/generate_data.js
 
 
       # Per-test durations from the last 10 master runs of this version group, so a PR gets a
